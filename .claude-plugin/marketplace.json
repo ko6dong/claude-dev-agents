@@ -6,7 +6,7 @@
     {
       "name": "dev-agents",
       "source": "./",
-      "description": "명세 작성 → 구현 → 명세 검증, 그리고 안전한 리팩토링을 돕는 서브에이전트 모음"
+      "description": "Claude Code 개발자 에이전트"
     }
   ]
 }

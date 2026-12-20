@@ -17,3 +17,16 @@
 ## 금지
 - 운영 DB 접속 정보를 코드·문서에 쓰지 않는다.
 - 공통 모듈(`common/`)의 공개 시그니처는 바꾸지 않는다.
+
+## 함께 두는 파일 (모두 선택)
+
+```
+.claude/
+├── dev-agents.md                   # 이 파일
+└── dev-agents/
+    ├── templates/                  # 문서 양식 (/dev-agents:template 으로 등록)
+    │   ├── spec/  verify/  as-is/  sql/  impact/
+    │   └── sql/.default            # 기본 양식 파일 이름 한 줄
+    ├── test-command                # 있으면 git commit 전에 이 명령으로 테스트 (예: ./gradlew test)
+    └── blocked-commands.txt        # 추가로 막을 명령 패턴 (확장 정규식, 한 줄에 하나)
+```

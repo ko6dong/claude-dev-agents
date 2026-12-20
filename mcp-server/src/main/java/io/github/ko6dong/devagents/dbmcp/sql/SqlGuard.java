@@ -1,0 +1,121 @@
+package io.github.ko6dong.devagents.dbmcp.sql;
+
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * explain_query 에 넘길 SQL 허용 목록 검사.
+ * <ul>
+ *   <li>SELECT 또는 WITH 로 시작하는 단일 문장만 허용 (끝의 ; 는 허용, 중간의 ; 는 거부)</li>
+ *   <li>쓰기/DDL 키워드(INSERT, UPDATE, DELETE, MERGE, INTO, DROP ...)와 FOR UPDATE/SHARE 거부</li>
+ *   <li>부작용이 알려진 함수(pg_sleep, set_config, nextval, dblink ...) 호출 거부</li>
+ * </ul>
+ * 검사는 주석·문자열·따옴표 식별자를 지운 문자열에서 한다. 그래서 'delete' 같은 문자열 값이나
+ * "update" 같은 따옴표 식별자는 문제가 되지 않지만, 따옴표 없는 컬럼명 update 는 거부된다.
+ * <p>
+ * 바인드 파라미터: $1, $2 ... 는 그대로 둔다. $n 이 하나도 없으면 JDBC 식 ? 를 순서대로 $1, $2 ... 로 바꾼다
+ * (jsonb 연산자 ?|, ?& 는 그대로 둔다).
+ */
+public final class SqlGuard {
+
+    public static final int MAX_LENGTH = 20_000;
+
+    private static final Pattern LEADING = Pattern.compile("^\\s*\\(*\\s*(select|with)\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern FORBIDDEN_KEYWORDS = Pattern.compile(
+            "\\b(insert|update|delete|merge|into|truncate|drop|alter|create|grant|revoke|copy|call|"
+                    + "execute|prepare|deallocate|vacuum|reindex|refresh|listen|notify|unlisten)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern LOCKING = Pattern.compile(
+            "\\bfor\\s+(update|share|no\\s+key\\s+update|key\\s+share)\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern FORBIDDEN_FUNCTIONS = Pattern.compile(
+            "\\b(pg_sleep|pg_sleep_for|pg_sleep_until|set_config|nextval|setval|"
+                    + "pg_terminate_backend|pg_cancel_backend|pg_reload_conf|pg_rotate_logfile|"
+                    + "pg_advisory_lock|pg_advisory_xact_lock|pg_advisory_lock_shared|pg_try_advisory_lock|"
+                    + "pg_read_file|pg_read_binary_file|pg_ls_dir|pg_stat_file|"
+                    + "lo_import|lo_export|lo_create|lo_unlink|lo_from_bytea|lo_put|"
+                    + "dblink|dblink_exec|dblink_connect|query_to_xml|query_to_json|"
+                    + "pg_switch_wal|pg_create_restore_point|txid_current|pg_current_xact_id|"
+                    + "pg_notify|pg_logical_emit_message)\\s*\\(",
+            Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern DOLLAR_PARAM = Pattern.compile("(?<![\\p{L}\\p{N}_$])\\$(\\d+)");
+
+    private SqlGuard() {
+    }
+
+    /** 검사를 통과한 SQL. sql 은 끝의 ; 를 떼고 ? 를 $n 으로 바꾼 결과, paramCount 는 가장 큰 $n. */
+    public record CheckedSql(String sql, int paramCount) {
+    }
+
+    public static CheckedSql check(String sql) {
+        if (sql == null || sql.isBlank()) {
+            throw new SqlRejectedException("SQL 이 비어 있습니다.");
+        }
+        if (sql.length() > MAX_LENGTH) {
+            throw new SqlRejectedException("SQL 이 너무 깁니다 (최대 " + MAX_LENGTH + "자).");
+        }
+        String masked = SqlMasker.mask(sql);
+
+        // 끝의 공백과 ; 는 떼어 낸다. 남은 본문에 ; 가 있으면 여러 문장이다.
+        int end = masked.length();
+        while (end > 0 && (Character.isWhitespace(masked.charAt(end - 1)) || masked.charAt(end - 1) == ';')) {
+            end--;
+        }
+        String body = sql.substring(0, end);
+        String maskedBody = masked.substring(0, end);
+        if (maskedBody.isBlank()) {
+            throw new SqlRejectedException("SQL 이 비어 있습니다.");
+        }
+        if (maskedBody.indexOf(';') >= 0) {
+            throw new SqlRejectedException("여러 문장은 허용하지 않습니다. SELECT/WITH 문장 하나만 넘기세요.");
+        }
+        if (!LEADING.matcher(maskedBody).find()) {
+            throw new SqlRejectedException("SELECT 또는 WITH 로 시작하는 조회 문장만 허용합니다.");
+        }
+        Matcher m = FORBIDDEN_KEYWORDS.matcher(maskedBody);
+        if (m.find()) {
+            throw new SqlRejectedException("허용하지 않는 키워드가 있습니다: " + m.group(1).toUpperCase(Locale.ROOT)
+                    + " (조회 전용 SELECT/WITH 만 허용)");
+        }
+        m = LOCKING.matcher(maskedBody);
+        if (m.find()) {
+            throw new SqlRejectedException("행 잠금 절(" + m.group().toUpperCase(Locale.ROOT) + ")은 허용하지 않습니다.");
+        }
+        m = FORBIDDEN_FUNCTIONS.matcher(maskedBody);
+        if (m.find()) {
+            throw new SqlRejectedException("부작용이 있는 함수 호출은 허용하지 않습니다: " + m.group(1));
+        }
+        return rewriteParams(body, maskedBody);
+    }
+
+    private static CheckedSql rewriteParams(String body, String maskedBody) {
+        int max = 0;
+        Matcher dm = DOLLAR_PARAM.matcher(maskedBody);
+        while (dm.find()) {
+            max = Math.max(max, Integer.parseInt(dm.group(1)));
+        }
+        if (max > 0) {
+            return new CheckedSql(body, max);
+        }
+        StringBuilder sb = new StringBuilder(body.length() + 16);
+        int count = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = maskedBody.charAt(i);
+            if (c == '?' && !isJsonbOperator(maskedBody, i)) {
+                sb.append('$').append(++count);
+            } else {
+                sb.append(body.charAt(i));
+            }
+        }
+        return new CheckedSql(sb.toString(), count);
+    }
+
+    private static boolean isJsonbOperator(String s, int i) {
+        char next = i + 1 < s.length() ? s.charAt(i + 1) : ' ';
+        return next == '|' || next == '&';
+    }
+}
