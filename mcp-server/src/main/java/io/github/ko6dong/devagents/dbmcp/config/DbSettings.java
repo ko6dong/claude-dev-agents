@@ -14,7 +14,8 @@ public record DbSettings(
         String user,
         String password,
         List<String> allowedHosts,
-        int statementTimeoutMs) {
+        int statementTimeoutMs,
+        boolean allowPrivilegedAccount) {
 
     public static final String ENV = "DEV_AGENTS_DB_ENV";
     public static final String URL = "DEV_AGENTS_DB_URL";
@@ -22,6 +23,8 @@ public record DbSettings(
     public static final String PASSWORD = "DEV_AGENTS_DB_PASSWORD";
     public static final String ALLOWED_HOSTS = "DEV_AGENTS_DB_ALLOWED_HOSTS";
     public static final String STATEMENT_TIMEOUT_MS = "DEV_AGENTS_DB_STATEMENT_TIMEOUT_MS";
+    /** "true" 면 쓰기·관리 권한이 있는 계정도 허용한다 (권장하지 않음). */
+    public static final String ALLOW_PRIVILEGED_ACCOUNT = "DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT";
 
     public static final String DEFAULT_ALLOWED_HOSTS = "localhost,127.0.0.1";
     public static final int DEFAULT_STATEMENT_TIMEOUT_MS = 5000;
@@ -40,7 +43,8 @@ public record DbSettings(
                 trimToNull(env.get(USER)),
                 env.get(PASSWORD),
                 allowed,
-                parseTimeout(env.get(STATEMENT_TIMEOUT_MS)));
+                parseTimeout(env.get(STATEMENT_TIMEOUT_MS)),
+                "true".equalsIgnoreCase(trimToNull(env.get(ALLOW_PRIVILEGED_ACCOUNT))));
     }
 
     private static int parseTimeout(String raw) {
@@ -70,6 +74,7 @@ public record DbSettings(
     public String toString() {
         // 비밀번호는 절대 출력하지 않는다.
         return "DbSettings[env=" + env + ", url=" + url + ", user=" + user
-                + ", allowedHosts=" + allowedHosts + ", statementTimeoutMs=" + statementTimeoutMs + "]";
+                + ", allowedHosts=" + allowedHosts + ", statementTimeoutMs=" + statementTimeoutMs
+                + ", allowPrivilegedAccount=" + allowPrivilegedAccount + "]";
     }
 }

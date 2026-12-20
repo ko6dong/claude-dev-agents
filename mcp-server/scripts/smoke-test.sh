@@ -5,6 +5,7 @@
 #   ./scripts/smoke-test.sh
 #
 # 필요: JDK 21, Docker. 외부로 나가는 것은 postgres 이미지(Docker Hub)와 Maven 의존성(Maven Central)뿐이다.
+# 컨테이너 포트는 127.0.0.1 에만 연다 (같은 네트워크의 다른 PC 에서 접속 불가).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -29,10 +30,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "== 1. PostgreSQL 컨테이너 시작 ($IMAGE, localhost:$PORT)"
+echo "== 1. PostgreSQL 컨테이너 시작 ($IMAGE, 127.0.0.1:$PORT)"
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 docker run --name "$CONTAINER" -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=library \
-    -p "$PORT:5432" -d "$IMAGE" >/dev/null
+    -p "127.0.0.1:$PORT:5432" -d "$IMAGE" >/dev/null
 for _ in $(seq 1 60); do
     if docker exec "$CONTAINER" pg_isready -U postgres -d library >/dev/null 2>&1; then break; fi
     sleep 1
@@ -53,6 +54,7 @@ export DEV_AGENTS_DB_URL="jdbc:postgresql://localhost:$PORT/library"
 export DEV_AGENTS_DB_USER=dev_reader
 export DEV_AGENTS_DB_PASSWORD=devpass
 export DEV_AGENTS_LOG_FILE="$OUT_DIR/server.log"
+unset DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT
 
 echo "== 4. 시작 거부 확인"
 set +e
@@ -74,13 +76,39 @@ err=$(DEV_AGENTS_DB_ENV=dev DEV_AGENTS_DB_URL="jdbc:postgresql://db.example.com:
 set -e
 echo "  stderr: $err"
 if [[ $code -ne 0 && "$err" == *"DEV_AGENTS_DB_ALLOWED_HOSTS"* ]]; then ok "허용 목록 밖 호스트면 시작 거부"; else ng "호스트 허용 목록 거부 실패"; fi
+set +e
+err=$(DEV_AGENTS_DB_ENV=dev DEV_AGENTS_DB_URL="jdbc:postgresql://localhost:$PORT/library?preferQueryMode=simple" java -jar "$JAR" </dev/null 2>&1 >/dev/null); code=$?
+set -e
+echo "  stderr: $err"
+if [[ $code -ne 0 && "$err" == *"preferquerymode"* ]]; then ok "preferQueryMode 파라미터면 시작 거부"; else ng "preferQueryMode 거부 실패"; fi
 
-echo "== 5. MCP stdio 세션"
 export DEV_AGENTS_DB_ENV=dev
-coproc SERVER { java -jar "$JAR" 2>"$OUT_DIR/server-stderr.txt"; }
-SERVER_PID=$SERVER_PID
 TRANSCRIPT="$OUT_DIR/transcript.jsonl"
 : >"$TRANSCRIPT"
+NON_JSON=0
+
+# start_server [env ...] : 서버를 coproc 로 띄우고 initialize 까지 한다.
+start_server() {
+    echo "# --- 세션 시작: $* (DB 사용자 ${DEV_AGENTS_DB_USER})" >>"$TRANSCRIPT"
+    coproc SERVER { env "$@" java -jar "$JAR" 2>>"$OUT_DIR/server-stderr.txt"; }
+    SERVER_PID=$SERVER_PID
+    send '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke-test","version":"0"}}}'
+    expect "initialize" '"serverInfo"' 'dev-agents-db'
+    send '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+}
+stop_server() {
+    exec {SERVER[1]}>&-
+    # 남은 stdout 도 JSON-RPC 인지 확인
+    local line
+    while IFS= read -r -t 10 line <&"${SERVER[0]}"; do check_json "$line"; done || true
+    kill "$SERVER_PID" 2>/dev/null || true
+    wait "$SERVER_PID" 2>/dev/null || true
+    SERVER_PID=""
+}
+check_json() {
+    echo "<< $1" >>"$TRANSCRIPT"
+    if [[ "$1" != '{"jsonrpc":"2.0"'* ]]; then NON_JSON=$((NON_JSON + 1)); echo "  stdout 에 JSON-RPC 가 아닌 줄: ${1:0:200}"; fi
+}
 
 # send <json> : 요청을 보내고, id 가 있으면 같은 id 의 응답 한 줄을 RESPONSE 에 담는다.
 send() {
@@ -92,7 +120,7 @@ send() {
     [[ -z "$id" ]] && return 0
     local line
     while IFS= read -r -t 60 line <&"${SERVER[0]}"; do
-        echo "<< $line" >>"$TRANSCRIPT"
+        check_json "$line"
         if [[ "$line" == *"\"id\":$id,"* || "$line" == *"\"id\":$id}"* ]]; then RESPONSE=$line; return 0; fi
     done
     echo "  응답 없음 (id=$id). stderr:" ; cat "$OUT_DIR/server-stderr.txt"
@@ -106,10 +134,22 @@ expect() { # expect <이름> <포함되어야 할 문자열>...
     ok "$name"
     echo "     응답: ${RESPONSE:0:300}..."
 }
+expect_not() { # expect_not <이름> <없어야 할 문자열>...
+    local name=$1; shift
+    for s in "$@"; do
+        if [[ "$RESPONSE" == *"$s"* ]]; then ng "$name: '$s' 가 있음"; echo "     응답: ${RESPONSE:0:400}"; return; fi
+    done
+    ok "$name"
+}
+counts() {
+    docker exec "$CONTAINER" psql -tA -U postgres -d library -c "select (select count(*) from book) || '/' || (select count(*) from rental)"
+}
+explain_call() { # explain_call <id> <JSON 문자열로 인코딩된 sql>
+    printf '{"jsonrpc":"2.0","id":%s,"method":"tools/call","params":{"name":"explain_query","arguments":{"sql":%s}}}' "$1" "$2"
+}
 
-send '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke-test","version":"0"}}}'
-expect "initialize" '"serverInfo"' 'dev-agents-db'
-send '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+echo "== 5. MCP stdio 세션 (SELECT 전용 계정 dev_reader)"
+start_server
 
 send '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 expect "tools/list" '"list_tables"' '"describe_table"' '"explain_query"' '"readOnlyHint":true'
@@ -139,14 +179,50 @@ expect "explain_query 거부 (여러 문장)" '"isError":true'
 send '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"describe_table","arguments":{"table":"no_such_table"}}}'
 expect "describe_table 없는 테이블" '"isError":true'
 
-exec {SERVER[1]}>&-
-kill "$SERVER_PID" 2>/dev/null || true
-wait "$SERVER_PID" 2>/dev/null || true
-SERVER_PID=""
+echo "  -- 회귀: 마스커와 드라이버의 해석 차이를 이용한 여러 문장 우회 (가드가 거부해야 함, DB 권한 오류가 아니라)"
+before=$(counts)
+# 비 ASCII 문자(이모지) 바로 뒤의 $x$: 예전 마스커는 달러 인용으로, pgjdbc 는 식별자로 해석했다.
+send "$(explain_call 11 '"SELECT 1 AS \ud83d\ude00$x$; COMMIT; SET default_transaction_read_only = off; DELETE FROM rental; SELECT 1 AS \ud83d\ude00$x$ FROM book"')"
+expect "우회 거부 (이모지 + \$x\$)" '"isError":true' 'ASCII'
+expect_not "  └ 가드에서 거부 (DB 오류 아님)" 'SQLSTATE' 'permission denied' 'DB 오류'
+send "$(explain_call 12 '"SELECT 1 AS \ud83d\ude00$x$; COMMIT; SET default_transaction_read_only = off; DELETE FROM rental; SELECT 1 AS \ud83d\ude00$x$ FROM book WHERE id = ?"')"
+expect "우회 거부 (이모지 + \$x\$, 바인드 파라미터)" '"isError":true' 'ASCII'
+expect_not "  └ 가드에서 거부 (DB 오류 아님)" 'SQLSTATE' 'permission denied' 'DB 오류'
+# standard_conforming_strings=off 이면 \' 가 이스케이프가 되어 문자열이 일찍 닫힌다.
+send "$(explain_call 13 "\"SELECT 'x\\\\'' ; COMMIT; SET default_transaction_read_only = off; DELETE FROM rental; --'\"")"
+expect "우회 거부 (일반 문자열 안 백슬래시)" '"isError":true' '백슬래시'
+expect_not "  └ 가드에서 거부 (DB 오류 아님)" 'SQLSTATE' 'permission denied' 'DB 오류'
+send "$(explain_call 14 '"SELECT 1 FROM book WHERE start transaction"')"
+expect "거부 (트랜잭션 제어 구문)" '"isError":true' 'START TRANSACTION'
+send "$(explain_call 15 '"SELECT start_date, \"offset\" FROM (SELECT published AS start_date, id AS \"offset\" FROM book) b ORDER BY start_date NULLS LAST LIMIT 5 OFFSET 1"')"
+expect "허용 (start_date, offset 컬럼, NULLS LAST, LIMIT/OFFSET)" '"isError":false' 'Limit'
+after=$(counts)
+if [[ "$before" == "$after" ]]; then ok "우회 시도 후 건수 그대로 ($after)"; else ng "건수 변경됨: $before -> $after"; fi
 
-echo "== 6. 데이터 변경 없음 확인"
-counts=$(docker exec "$CONTAINER" psql -tA -U postgres -d library -c "select (select count(*) from book) || '/' || (select count(*) from rental)")
-if [[ "$counts" == "2000/5000" ]]; then ok "book/rental 건수 그대로 ($counts)"; else ng "건수 변경됨: $counts"; fi
+stop_server
+
+echo "== 6. 쓰기 권한이 있는 계정(슈퍼유저 postgres) 거부"
+DEV_AGENTS_DB_USER=postgres start_server DEV_AGENTS_DB_USER=postgres
+send '{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"list_tables","arguments":{}}}'
+expect "postgres 계정 거부" '"isError":true' 'SUPERUSER' 'SELECT 권한만' 'DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT'
+send '{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"explain_query","arguments":{"sql":"SELECT 1"}}}'
+expect "postgres 계정 거부 (캐시, 두 번째 호출)" '"isError":true' 'SUPERUSER'
+stop_server
+
+DEV_AGENTS_DB_USER=postgres start_server DEV_AGENTS_DB_USER=postgres DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT=true
+send '{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"list_tables","arguments":{}}}'
+expect "DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT=true 면 허용" '"isError":false' 'book'
+stop_server
+
+echo "== 7. 데이터 변경 없음, stdout 확인"
+c=$(counts)
+if [[ "$c" == "2000/5000" ]]; then ok "book/rental 건수 그대로 ($c)"; else ng "건수 변경됨: $c"; fi
+if [[ $NON_JSON -eq 0 ]]; then ok "stdout 에는 JSON-RPC 메시지만 있음"; else ng "stdout 에 JSON-RPC 가 아닌 줄 $NON_JSON 개"; fi
+if grep -q 'DELETE FROM rental' "$DEV_AGENTS_LOG_FILE" 2>/dev/null; then
+    ng "INFO 로그에 SQL 원문이 남음"
+else
+    ok "INFO 로그에 SQL 원문 없음"
+fi
 
 echo
 echo "결과: PASS $pass, FAIL $fail  (대화 기록: $TRANSCRIPT, 서버 로그: $DEV_AGENTS_LOG_FILE)"

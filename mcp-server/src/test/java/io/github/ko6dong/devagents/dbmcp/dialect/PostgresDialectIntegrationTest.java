@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
+import io.github.ko6dong.devagents.dbmcp.AccountPrivilegeGuard;
 import io.github.ko6dong.devagents.dbmcp.ReadOnlyExecutor;
 import io.github.ko6dong.devagents.dbmcp.config.DbSettings;
 import io.github.ko6dong.devagents.dbmcp.dialect.DbModels.ExplainResult;
@@ -31,7 +32,7 @@ class PostgresDialectIntegrationTest {
         String url = System.getenv("DEV_AGENTS_IT_DB_URL");
         DriverManagerDataSource ds = new DriverManagerDataSource(url, "dev_reader", "devpass");
         DbSettings settings = DbSettings.fromEnv(Map.of(DbSettings.URL, url));
-        executor = new ReadOnlyExecutor(ds, settings);
+        executor = new ReadOnlyExecutor(ds, settings, new AccountPrivilegeGuard(settings));
     }
 
     @Test

@@ -9,6 +9,8 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>SELECT 또는 WITH 로 시작하는 단일 문장만 허용 (끝의 ; 는 허용, 중간의 ; 는 거부)</li>
  *   <li>쓰기/DDL 키워드(INSERT, UPDATE, DELETE, MERGE, INTO, DROP ...)와 FOR UPDATE/SHARE 거부</li>
+ *   <li>트랜잭션·세션 제어(COMMIT, ROLLBACK, SAVEPOINT, SET, RESET, DISCARD, DO, CHECKPOINT,
+ *       BEGIN/ABORT [WORK|TRANSACTION], START TRANSACTION, RELEASE SAVEPOINT, LOCK TABLE, IN ... MODE, LOAD '...') 거부</li>
  *   <li>부작용이 알려진 함수(pg_sleep, set_config, nextval, dblink ...) 호출 거부</li>
  * </ul>
  * 검사는 주석·문자열·따옴표 식별자를 지운 문자열에서 한다. 그래서 'delete' 같은 문자열 값이나
@@ -25,7 +27,24 @@ public final class SqlGuard {
 
     private static final Pattern FORBIDDEN_KEYWORDS = Pattern.compile(
             "\\b(insert|update|delete|merge|into|truncate|drop|alter|create|grant|revoke|copy|call|"
-                    + "execute|prepare|deallocate|vacuum|reindex|refresh|listen|notify|unlisten)\\b",
+                    + "execute|prepare|deallocate|vacuum|reindex|refresh|listen|notify|unlisten|"
+                    // 트랜잭션·세션 제어 (SELECT 안에서 쓸 일이 없는 단어는 그대로 거부)
+                    + "commit|rollback|savepoint|set|reset|discard|checkpoint|do)\\b",
+            Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 컬럼명으로 쓰일 수 있는 단어(begin, start, release, abort, lock, load)는 단어 하나만으로 거부하지 않고
+     * 제어 구문 모양일 때만 거부한다. 예) start_date, release, lock 컬럼은 허용, START TRANSACTION 은 거부.
+     */
+    private static final Pattern TX_CONTROL = Pattern.compile(
+            "\\b(begin\\s*(;|\\b(work|transaction|isolation|read|deferrable|not)\\b)"
+                    + "|start\\s+transaction\\b"
+                    + "|release\\s+savepoint\\b"
+                    + "|abort\\s*(;|\\b(work|transaction)\\b)"
+                    + "|lock\\s+(table|only)\\b"
+                    + "|in\\s+(access\\s+share|row\\s+share|row\\s+exclusive|share\\s+update\\s+exclusive"
+                    + "|share\\s+row\\s+exclusive|share|exclusive|access\\s+exclusive)\\s+mode\\b"
+                    + "|load\\s+')",
             Pattern.CASE_INSENSITIVE);
 
     private static final Pattern LOCKING = Pattern.compile(
@@ -80,6 +99,11 @@ public final class SqlGuard {
         if (m.find()) {
             throw new SqlRejectedException("허용하지 않는 키워드가 있습니다: " + m.group(1).toUpperCase(Locale.ROOT)
                     + " (조회 전용 SELECT/WITH 만 허용)");
+        }
+        m = TX_CONTROL.matcher(maskedBody);
+        if (m.find()) {
+            throw new SqlRejectedException("트랜잭션·세션 제어 구문은 허용하지 않습니다: "
+                    + m.group().trim().replaceAll("\\s+", " ").toUpperCase(Locale.ROOT));
         }
         m = LOCKING.matcher(maskedBody);
         if (m.find()) {

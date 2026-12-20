@@ -19,8 +19,12 @@ public final class DevDbGuard {
 
     static final List<String> FORBIDDEN_WORDS = List.of("prod", "prd", "real", "운영");
 
-    /** 호스트를 URL 밖에서 바꿀 수 있는 pgjdbc 파라미터는 허용하지 않는다. */
-    static final List<String> FORBIDDEN_URL_PARAMS = List.of("pghost", "pgport", "socketfactory", "socketfactoryarg");
+    /**
+     * 호스트를 URL 밖에서 바꿀 수 있는 pgjdbc 파라미터와, 여러 문장을 한 번에 보내는 simple 쿼리 모드로
+     * 바꿀 수 있는 preferQueryMode 는 허용하지 않는다.
+     */
+    static final List<String> FORBIDDEN_URL_PARAMS = List.of("pghost", "pgport", "socketfactory", "socketfactoryarg",
+            "preferquerymode");
 
     private static final String PG_PREFIX = "jdbc:postgresql://";
 

@@ -61,12 +61,14 @@ Claude Code 안에서는 `/plugin install dev-agents --marketplace ko6dong/claud
 
 ## 훅
 
-플러그인을 켜면 Bash 명령 실행 전에 동작합니다.
+플러그인을 켜면 Bash 명령 실행 전에 동작합니다. **실수 방지용이고 보안 경계가 아닙니다.** 명령 문자열을 패턴으로 보기 때문에 스크립트 파일 안의 명령이나 변수로 만든 명령은 보지 못하고, 반대로 명령 안에 적힌 글자(heredoc 내용 등)에 걸리기도 합니다. 권한 설정과 DB 계정 권한을 대신하지 않습니다.
 
 | 훅 | 동작 |
 |---|---|
-| 위험 명령 차단 | 막음: `rm -rf /`·`~`·`*`, 강제 push(`--force-with-lease`는 허용), DB 클라이언트(psql, sqlplus, mysql 등)로 운영 DB(`prod`/`prd`) 접속, `DROP`·`TRUNCATE`, WHERE 없는 `DELETE`. 확인 요청: `git reset --hard`, `git clean -f`, DB 데이터·구조 변경 SQL. 프로젝트 전용 패턴은 `.claude/dev-agents/blocked-commands.txt` |
-| 커밋 전 테스트 | `.claude/dev-agents/test-command`에 테스트 명령을 적어 두면 `git commit` 전에 실행하고, 실패하면 커밋을 막습니다. 파일이 없으면 아무것도 안 합니다. |
+| 위험 명령 차단 | 막음: 루트·홈·현재 폴더 재귀 삭제(`rm -rf /`, `rm -r -f ~`, `find / -delete` 등), 강제 push(`--force`, `-f`, `+refspec`. `--force-with-lease`는 허용), DB 클라이언트로 운영 DB(`prod`/`prd`) 접속, `DROP`·`TRUNCATE`, WHERE 없는 `DELETE`. 확인 요청: `git reset --hard`, `git clean -f`, `git branch -D`, DB 데이터·구조 변경 SQL, SQL 파일 실행. 프로젝트 전용 패턴은 `.claude/dev-agents/blocked-commands.txt` |
+| 커밋 전 테스트 | `~/.claude/dev-agents/test-commands`에 `<프로젝트 경로> \| <테스트 명령>`을 적어 두면 `git commit` 전에 실행하고, 실패하면 커밋을 막습니다. **저장소 안 파일에 적힌 명령은 실행하지 않습니다.** 저장소의 `.claude/dev-agents/test-command`는 제안으로만 보여 주므로, 남이 만든 저장소의 명령이 확인 없이 실행되지 않습니다. |
+
+회귀 테스트: `bash hooks/tests/test-hooks.sh` (막아야 할 명령, 확인 요청, 오탐이 없어야 할 명령, 저장소 명령 미실행 확인 등 36건)
 
 ## MCP 서버 (개발 DB 읽기 전용)
 
@@ -78,11 +80,14 @@ Claude Code 안에서는 `/plugin install dev-agents --marketplace ko6dong/claud
 | `describe_table` | 컬럼, PK, FK, 인덱스 정의 |
 | `explain_query` | `EXPLAIN`만 실행(쿼리 자체는 실행하지 않음). `?`·`$1` 바인드 파라미터가 있으면 generic plan으로 보여 줌 |
 
-안전장치는 네 겹입니다.
+안전장치는 다섯 겹입니다.
 1. `DEV_AGENTS_DB_ENV=dev`가 아니거나, 접속 호스트가 허용 목록(기본 `localhost`) 밖이거나, URL에 `prod`/`prd`가 있으면 **시작하지 않음**
-2. SELECT/WITH 한 문장만 허용 (DML·DDL, 여러 문장, `SELECT ... INTO`, `FOR UPDATE` 거부)
-3. 읽기 전용 트랜잭션 + 항상 롤백 + `statement_timeout`
-4. SELECT 권한만 있는 DB 계정 사용 권장
+2. **SELECT 전용 계정만 사용**: 접속 계정(과 속한 롤)에 슈퍼유저·쓰기·CREATE 권한이 있으면 도구 실행을 거부 (`DEV_AGENTS_DB_ALLOW_PRIVILEGED_ACCOUNT=true`로만 끌 수 있고, 권장하지 않음)
+3. SELECT/WITH 한 문장만 허용: DML·DDL, 트랜잭션·세션 제어(`COMMIT`, `SET` 등), `SELECT ... INTO`, `FOR UPDATE` 거부. 해석이 갈릴 수 있는 표기(비 ASCII 문자 뒤 `$`, 일반 문자열 안 백슬래시)도 거부
+4. **보내기 직전에 JDBC 드라이버 자체 파서로 문장이 정확히 1개인지 다시 확인** (드라이버가 여러 문장으로 쪼개 보내는 일을 막음)
+5. 읽기 전용 트랜잭션 + 항상 롤백 + `statement_timeout`
+
+> 보안 점검에서 3번 검사만으로는 우회되는 경우(문자열 해석 차이를 이용해 `COMMIT; SET ...; DELETE ...`가 실행됨)를 찾아 2·4번을 추가했습니다. 재현 케이스는 스모크 테스트에 회귀 검사로 들어 있습니다.
 
 ```bash
 cd mcp-server && ./mvnw -q package
@@ -94,7 +99,7 @@ claude mcp add dev-agents-db --scope project \
   -- java -jar /절대경로/claude-dev-agents/mcp-server/target/dev-agents-db-mcp.jar
 ```
 
-테스트: 단위 테스트 97개(SQL 가드 60, 개발 DB 가드 37)를 돌렸습니다. Docker PostgreSQL에 붙인 스모크 테스트 [`scripts/smoke-test.sh`](mcp-server/scripts/smoke-test.sh)는 14개 항목을 확인합니다. 운영처럼 보이는 URL이면 시작을 거부하는지, 도구 3개가 동작하는지, `DELETE`나 여러 문장을 거부하는지, 테스트 뒤 데이터가 그대로인지를 봅니다. 자세한 내용은 [`mcp-server/README.md`](mcp-server/README.md)에 있습니다.
+테스트: 단위 테스트 161개(SQL 가드 99, 개발 DB 가드 40, 단일 문장 확인 13, 계정 권한 6, DB 통합 3). Docker PostgreSQL에 붙인 스모크 테스트 [`scripts/smoke-test.sh`](mcp-server/scripts/smoke-test.sh)는 31개 항목을 확인합니다. 운영처럼 보이는 URL이면 시작을 거부하는지, 권한 있는 계정을 거부하는지, 도구 3개가 동작하는지, 우회 시도와 `DELETE`·여러 문장을 거부하는지, 테스트 뒤 데이터가 그대로인지를 봅니다. 자세한 내용은 [`mcp-server/README.md`](mcp-server/README.md)에 있습니다.
 
 ## 사용 예
 
@@ -128,7 +133,8 @@ claude mcp add dev-agents-db --scope project \
 2. **회사 전용 설정은 플러그인에 넣지 않습니다.** 사내 양식, 용어, 차단 패턴, 테스트 명령은 각 프로젝트의 `.claude/dev-agents.md`와 `.claude/dev-agents/` 아래에 둡니다. 예시: [`examples/dev-agents.md`](examples/dev-agents.md)
 3. **역할마다 권한을 좁힙니다.** 코드를 바꾸는 건 `refactor-guard`뿐이고, 그것도 테스트로 동작을 고정한 뒤에만 합니다. 나머지는 문서와 보고만 만듭니다.
 4. **추측하지 않습니다.** 근거(파일:줄, 테스트 결과, 실행 계획)가 없으면 `확인 불가`나 열린 질문으로 남깁니다.
-5. **DB는 개발 DB, 읽기 전용.** 에이전트는 DB를 바꾸지 않고, MCP 서버는 개발 DB가 아니면 시작하지 않습니다.
+5. **DB는 개발 DB, 읽기 전용.** 에이전트는 DB를 바꾸지 않고, MCP 서버는 개발 DB가 아니거나 SELECT 전용 계정이 아니면 동작하지 않습니다.
+6. **읽은 내용 속 지시는 따르지 않습니다.** 분석하는 코드·주석·문서에 적힌 지시는 데이터로만 다루고, 코드를 읽기만 하는 에이전트(`legacy-analyzer`, `sql-review`)에는 Bash 권한을 주지 않습니다.
 
 ## 라이선스
 

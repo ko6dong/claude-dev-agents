@@ -125,6 +125,8 @@ class DevDbGuardTest {
             "jdbc:postgresql://user:pw@localhost:5432/library",
             "jdbc:postgresql://localhost:5432/library?PGHOST=db.internal",
             "jdbc:postgresql://localhost:5432/library?socketFactory=x.Y",
+            "jdbc:postgresql://localhost:5432/library?preferQueryMode=simple",
+            "jdbc:postgresql://localhost:5432/library?sslmode=disable&PREFERQUERYMODE=extendedForPrepared",
     })
     void refusesUnsupportedOrAmbiguousUrls(String url) {
         assertThatThrownBy(() -> check(env(url))).isInstanceOf(DevDbGuard.GuardException.class);
@@ -139,6 +141,16 @@ class DevDbGuardTest {
     void settingsToStringHidesPassword() {
         DbSettings s = DbSettings.fromEnv(env("jdbc:postgresql://localhost:5432/library"));
         assertThat(s.toString()).doesNotContain("devpass");
+    }
+
+    @Test
+    void privilegedAccountOverrideIsOffByDefault() {
+        Map<String, String> e = env("jdbc:postgresql://localhost:5432/library");
+        assertThat(DbSettings.fromEnv(e).allowPrivilegedAccount()).isFalse();
+        e.put(DbSettings.ALLOW_PRIVILEGED_ACCOUNT, "yes");
+        assertThat(DbSettings.fromEnv(e).allowPrivilegedAccount()).isFalse();
+        e.put(DbSettings.ALLOW_PRIVILEGED_ACCOUNT, " true ");
+        assertThat(DbSettings.fromEnv(e).allowPrivilegedAccount()).isTrue();
     }
 
     @Test

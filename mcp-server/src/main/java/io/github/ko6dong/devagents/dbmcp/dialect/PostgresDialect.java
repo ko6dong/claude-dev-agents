@@ -16,6 +16,7 @@ import io.github.ko6dong.devagents.dbmcp.dialect.DbModels.ExplainResult;
 import io.github.ko6dong.devagents.dbmcp.dialect.DbModels.Index;
 import io.github.ko6dong.devagents.dbmcp.dialect.DbModels.TableDescription;
 import io.github.ko6dong.devagents.dbmcp.dialect.DbModels.TableSummary;
+import io.github.ko6dong.devagents.dbmcp.sql.SingleStatement;
 import io.github.ko6dong.devagents.dbmcp.sql.SqlGuard.CheckedSql;
 
 /**
@@ -177,27 +178,43 @@ public class PostgresDialect implements DbDialect {
         for (int i = 0; i < sql.paramCount(); i++) {
             nulls.add("NULL");
         }
+        String prepareSql = "PREPARE " + name + " AS " + sql.sql();
+        SingleStatement.require(conn, prepareSql);
         boolean prepared = false;
-        try (Statement st = conn.createStatement()) {
-            st.execute("PREPARE " + name + " AS " + sql.sql());
+        Throwable primary = null;
+        try (Statement st = SingleStatement.createStatement(conn)) {
+            st.execute(prepareSql);
             prepared = true;
             st.execute("SET LOCAL plan_cache_mode = force_generic_plan");
             String plan = runExplain(conn, "EXPLAIN (FORMAT TEXT) EXECUTE " + name + nulls);
             return new ExplainResult(plan, "PREPARE + EXPLAIN EXECUTE (force_generic_plan)", sql.paramCount(),
                     "바인드 파라미터 값 없이 만든 일반(generic) 계획입니다. 실제 값에 따라 계획이 달라질 수 있습니다.");
+        } catch (Throwable t) {
+            primary = t;
+            throw t;
         } finally {
             if (prepared) {
-                conn.rollback();
-                try (Statement st = conn.createStatement()) {
-                    st.execute("DEALLOCATE " + name);
+                // 정리 중 오류(연결 끊김 등)가 원래 오류를 가리지 않게 suppressed 로 붙인다.
+                try {
+                    conn.rollback();
+                    try (Statement st = conn.createStatement()) {
+                        st.execute("DEALLOCATE " + name);
+                    }
+                } catch (SQLException e) {
+                    if (primary == null) {
+                        throw e;
+                    }
+                    primary.addSuppressed(e);
                 }
             }
         }
     }
 
+    /** explainSql 이 드라이버 기준 한 문장인지 확인한 뒤 실행한다. */
     private static String runExplain(Connection conn, String explainSql) throws SQLException {
+        SingleStatement.require(conn, explainSql);
         StringBuilder sb = new StringBuilder();
-        try (Statement st = conn.createStatement(); ResultSet rs = st.executeQuery(explainSql)) {
+        try (Statement st = SingleStatement.createStatement(conn); ResultSet rs = st.executeQuery(explainSql)) {
             while (rs.next()) {
                 if (!sb.isEmpty()) {
                     sb.append('\n');

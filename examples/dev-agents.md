@@ -27,6 +27,6 @@
     ├── templates/                  # 문서 양식 (/dev-agents:template 으로 등록)
     │   ├── spec/  verify/  as-is/  sql/  impact/
     │   └── sql/.default            # 기본 양식 파일 이름 한 줄
-    ├── test-command                # 있으면 git commit 전에 이 명령으로 테스트 (예: ./gradlew test)
+    ├── test-command                # 커밋 전 테스트 명령 "제안" (자동 실행 안 함. 실행하려면 각자 ~/.claude/dev-agents/test-commands 에 직접 등록)
     └── blocked-commands.txt        # 추가로 막을 명령 패턴 (확장 정규식, 한 줄에 하나)
 ```

@@ -1,6 +1,6 @@
 {
   "name": "dev-agents",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Claude Code 개발자 에이전트",
   "author": { "name": "ko6dong", "url": "https://github.com/ko6dong" },
   "homepage": "https://github.com/ko6dong/claude-dev-agents",

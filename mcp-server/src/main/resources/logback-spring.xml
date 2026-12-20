@@ -2,7 +2,8 @@
 <!-- stdout 은 MCP 프로토콜 채널이다. 콘솔 appender 없이 파일에만 쓴다. -->
 <configuration>
     <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
-    <property name="LOG_FILE" value="${LOG_FILE:-${java.io.tmpdir:-/tmp}/dev-agents-db-mcp.log}"/>
+    <!-- 기본은 사용자 홈 아래 (공유 /tmp 는 다른 사용자가 읽거나 심볼릭 링크로 가로챌 수 있다) -->
+    <property name="LOG_FILE" value="${LOG_FILE:-${user.home}/.dev-agents/logs/dev-agents-db-mcp.log}"/>
     <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
     <root level="WARN">
         <appender-ref ref="FILE"/>

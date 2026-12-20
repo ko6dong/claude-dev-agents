@@ -40,6 +40,9 @@ public class DataSourceConfig {
         ds.addDataSourceProperty("ApplicationName", "dev-agents-db-mcp");
         ds.addDataSourceProperty("connectTimeout", "5");
         ds.addDataSourceProperty("readOnly", "true");
+        // 확장 쿼리 프로토콜: 한 Parse 메시지에 여러 명령이 들어 있으면 서버가 거부한다 (SingleStatement 참고).
+        // URL 의 preferQueryMode 는 DevDbGuard 가 거부하고, 실행 직전에도 다시 확인한다.
+        ds.addDataSourceProperty("preferQueryMode", "extended");
         return ds;
     }
 

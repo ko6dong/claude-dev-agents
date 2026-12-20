@@ -68,10 +68,13 @@ public class DbTools {
         try {
             checked = SqlGuard.check(sql);
         } catch (RuntimeException e) {
-            log.warn("explain_query rejected: {} / sql={}", e.getMessage(), sql);
+            log.warn("explain_query rejected: {} (length={})", e.getMessage(), sql == null ? 0 : sql.length());
+            log.debug("explain_query rejected sql={}", sql);
             throw e;
         }
-        log.info("explain_query params={} sql={}", checked.paramCount(), checked.sql());
+        // SQL 원문에는 업무 데이터(리터럴 값)가 들어 있을 수 있어 DEBUG 에서만 남긴다.
+        log.info("explain_query length={} params={}", checked.sql().length(), checked.paramCount());
+        log.debug("explain_query sql={}", checked.sql());
         return executor.execute(conn -> dialect.explain(conn, checked));
     }
 

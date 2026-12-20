@@ -46,7 +46,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- compile 범위: 드라이버의 SQL 파서(org.postgresql.core.Parser)로 단일 문장인지 확인한다 -->
         </dependency>
 
         <dependency>
