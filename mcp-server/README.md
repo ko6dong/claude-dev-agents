@@ -11,7 +11,7 @@ Spring Boot 4.2 + Spring AI 2.1 (MCP 서버, stdio) 로 만들었고, 지금은 
 | `describe_table` | `schema`, `table` | 컬럼(이름, 타입, NULL 허용, 기본값, 주석), 기본키, 외래키, 유니크 제약, 인덱스(정의 포함) |
 | `explain_query` | `sql` | `EXPLAIN (FORMAT TEXT)` 실행계획. 쿼리는 실행하지 않음 (`ANALYZE` 안 씀) |
 
-## 안전 설계 (5겹)
+## DB를 바꾸지 못하게 막는 방법
 
 1. **읽기 전용 트랜잭션**
    연결은 `readOnly=true`, 모든 호출은 `SET TRANSACTION READ ONLY` 트랜잭션 안에서 실행하고 결과와 상관없이 **항상 롤백**합니다.
