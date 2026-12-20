@@ -1,0 +1,10 @@
+{
+  "name": "dev-agents",
+  "version": "0.1.0",
+  "description": "실무에서 매일 쓰는 Claude Code 에이전트 모음: 명세 작성, 명세 검증, 안전한 리팩토링",
+  "author": { "name": "ko6dong", "url": "https://github.com/ko6dong" },
+  "homepage": "https://github.com/ko6dong/claude-dev-agents",
+  "repository": "https://github.com/ko6dong/claude-dev-agents",
+  "license": "MIT",
+  "keywords": ["sdd", "spec", "refactoring", "java", "spring", "subagents"]
+}

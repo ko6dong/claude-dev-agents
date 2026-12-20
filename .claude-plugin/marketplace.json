@@ -1,0 +1,12 @@
+{
+  "name": "ko6dong",
+  "owner": { "name": "ko6dong" },
+  "description": "ko6dong의 Claude Code 플러그인 마켓플레이스",
+  "plugins": [
+    {
+      "name": "dev-agents",
+      "source": "./",
+      "description": "명세 작성 → 구현 → 명세 검증, 그리고 안전한 리팩토링을 돕는 서브에이전트 모음"
+    }
+  ]
+}
