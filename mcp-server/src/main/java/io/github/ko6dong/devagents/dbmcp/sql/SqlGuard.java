@@ -113,7 +113,35 @@ public final class SqlGuard {
         if (m.find()) {
             throw new SqlRejectedException("부작용이 있는 함수 호출은 허용하지 않습니다: " + m.group(1));
         }
+        checkQuotedFunctionCalls(body, maskedBody);
         return rewriteParams(body, maskedBody);
+    }
+
+    /** 마스킹된 문자열에서 따옴표 식별자 바로 뒤에 ( 가 오는 곳 = 따옴표로 감싼 함수 이름 호출. */
+    private static final Pattern QUOTED_CALL = Pattern.compile("\"[^\"]*\"\\s*\\(");
+
+    /** U&"..." 유니코드 이스케이프 식별자. 실제 이름을 알아보기 어려워 거부한다. */
+    private static final Pattern UNICODE_IDENT = Pattern.compile("(?<![\\p{L}\\p{N}_$])u&\"", Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 따옴표로 감싼 함수 이름("pg_sleep"(10), pg_catalog."pg_sleep"(10))은 마스킹 때문에 금지 함수 목록 검사를
+     * 비켜 간다. 원문에서 따옴표 안 이름을 꺼내 같은 목록으로 다시 검사한다.
+     */
+    private static void checkQuotedFunctionCalls(String body, String maskedBody) {
+        if (UNICODE_IDENT.matcher(maskedBody).find()) {
+            throw new SqlRejectedException("U&\"...\" 유니코드 이스케이프 식별자는 허용하지 않습니다. 이름을 그대로 쓰세요.");
+        }
+        Matcher qm = QUOTED_CALL.matcher(maskedBody);
+        while (qm.find()) {
+            int open = qm.start();
+            int close = maskedBody.indexOf('"', open + 1);
+            String name = body.substring(open + 1, close).replace("\"\"", "\"");
+            Matcher fm = FORBIDDEN_FUNCTIONS.matcher(name + "(");
+            if (fm.lookingAt()) {
+                throw new SqlRejectedException("부작용이 있는 함수 호출은 허용하지 않습니다: " + fm.group(1)
+                        + " (따옴표로 감싼 이름 포함)");
+            }
+        }
     }
 
     private static CheckedSql rewriteParams(String body, String maskedBody) {

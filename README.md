@@ -99,7 +99,7 @@ claude mcp add dev-agents-db --scope project \
   -- java -jar /절대경로/claude-dev-agents/mcp-server/target/dev-agents-db-mcp.jar
 ```
 
-테스트: 단위 테스트 161개(SQL 가드 99, 개발 DB 가드 40, 단일 문장 확인 13, 계정 권한 6, DB 통합 3). Docker PostgreSQL에 붙인 스모크 테스트 [`scripts/smoke-test.sh`](mcp-server/scripts/smoke-test.sh)는 31개 항목을 확인합니다. 운영처럼 보이는 URL이면 시작을 거부하는지, 권한 있는 계정을 거부하는지, 도구 3개가 동작하는지, 우회 시도와 `DELETE`·여러 문장을 거부하는지, 테스트 뒤 데이터가 그대로인지를 봅니다. 자세한 내용은 [`mcp-server/README.md`](mcp-server/README.md)에 있습니다.
+테스트: 단위 테스트 169개(SQL 가드 107, 개발 DB 가드 40, 단일 문장 확인 13, 계정 권한 6, DB 통합 3). Docker PostgreSQL에 붙인 스모크 테스트 [`scripts/smoke-test.sh`](mcp-server/scripts/smoke-test.sh)는 31개 항목을 확인합니다. 운영처럼 보이는 URL이면 시작을 거부하는지, 권한 있는 계정을 거부하는지, 도구 3개가 동작하는지, 우회 시도와 `DELETE`·여러 문장을 거부하는지, 테스트 뒤 데이터가 그대로인지를 봅니다. 자세한 내용은 [`mcp-server/README.md`](mcp-server/README.md)에 있습니다.
 
 ## 사용 예
 

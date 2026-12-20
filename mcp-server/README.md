@@ -24,7 +24,7 @@ Spring Boot 4.2 + Spring AI 2.1 (MCP 서버, stdio) 로 만들었고, 지금은 
    - `SELECT` 또는 `WITH` 로 시작하는 문장 **하나**만 받습니다. 끝의 `;` 는 괜찮지만 중간의 `;` 는 거부합니다.
    - `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `INTO`(SELECT INTO 포함), DDL, `COPY`, `CALL` 등의 키워드와 `FOR UPDATE/SHARE` 를 거부합니다. 데이터 변경 CTE(`WITH d AS (DELETE ...)`)도 여기서 걸립니다.
    - 트랜잭션·세션 제어도 거부합니다: `COMMIT`, `ROLLBACK`, `SAVEPOINT`, `SET`, `RESET`, `DISCARD`, `DO`, `CHECKPOINT` 는 단어만 있어도 거부하고, 컬럼명으로 쓰일 수 있는 단어는 구문 모양일 때만 거부합니다 (`BEGIN/ABORT [WORK|TRANSACTION]`, `START TRANSACTION`, `RELEASE SAVEPOINT`, `LOCK TABLE`, `IN ... MODE`, `LOAD '...'`). 그래서 `start_date`, `release`, `lock` 같은 컬럼은 괜찮습니다.
-   - `pg_sleep`, `set_config`, `nextval`, `dblink`, `lo_import`, `pg_terminate_backend` 처럼 부작용이 알려진 함수 호출을 거부합니다.
+   - `pg_sleep`, `set_config`, `nextval`, `dblink`, `lo_import`, `pg_terminate_backend` 처럼 부작용이 알려진 함수 호출을 거부합니다. 큰따옴표로 감싼 이름(`"pg_sleep"(...)`)과 `U&"..."` 식별자도 거부합니다.
    - 검사는 주석·문자열·따옴표 식별자를 지운 뒤 합니다. 그래서 `'delete'` 같은 문자열은 괜찮지만, 따옴표 없는 컬럼명 `update`, `set` 같은 것은 거부됩니다 (큰따옴표로 감싸면 됨).
    - 해석이 갈릴 수 있는 입력은 거부합니다: 비 ASCII 문자 바로 뒤의 `$`(예: `컬럼$x$`), `E'...'` 가 아닌 일반 문자열 안의 백슬래시(`standard_conforming_strings=off` 면 이스케이프가 됨).
    - `EXPLAIN` 만 하고 `ANALYZE` 는 하지 않으므로 쿼리 자체는 실행되지 않습니다.

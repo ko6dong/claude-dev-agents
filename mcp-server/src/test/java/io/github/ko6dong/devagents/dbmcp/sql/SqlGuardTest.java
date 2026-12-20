@@ -13,6 +13,8 @@ class SqlGuardTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "SELECT * FROM book",
+            "SELECT \"lower\"(title), upper(\"title\") FROM book",
+            "SELECT \"pg_sleep_note\" FROM book",
             "select id, title from book where id = 1;",
             "  \n SELECT 1 ;  ;  ",
             "WITH r AS (SELECT * FROM rental) SELECT * FROM r",
@@ -65,6 +67,12 @@ class SqlGuardTest {
             "SELECT pg_terminate_backend(123)",
             "SELECT dblink_exec('dbname=x', 'delete from t')",
             "SELECT lo_import('/etc/passwd')",
+            "SELECT \"pg_sleep\"(3)",
+            "SELECT \"pg_sleep\" (3)",
+            "SELECT pg_catalog.\"pg_sleep\"(3)",
+            "SELECT \"pg_catalog\".\"set_config\"('a', 'b', false)",
+            "SELECT * FROM book WHERE id = \"nextval\"('book_id_seq')",
+            "SELECT U&\"pg\\0073leep\"(3)",
             "",
             "   ",
             ";",
